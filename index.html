@@ -66,6 +66,11 @@ button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px soli
 .chip.look[aria-pressed="true"]{background:#000;border-color:var(--bone);box-shadow:0 0 0 1.5px var(--bone)}
 .chip.look[aria-pressed="true"] i{color:var(--bone)}
 .wrapchips{display:flex;flex-wrap:wrap;gap:8px}
+.chip.add{position:relative;display:flex;align-items:center;overflow:hidden;border-style:dashed;border-color:var(--dim);background:transparent}
+.chip.add input{position:absolute;inset:0;width:100%;height:100%;opacity:0;font-size:0}
+.chip.add:focus-within{outline:2px solid var(--bone);outline-offset:2px}
+#fontDel{margin-top:10px;color:#ff8a80}
+#fontDel[hidden]{display:none}
 
 input[type=range]{-webkit-appearance:none;appearance:none;flex:1;height:44px;background:transparent;margin:0}
 input[type=range]::-webkit-slider-runnable-track{height:6px;border-radius:3px;background:var(--line)}
@@ -166,7 +171,7 @@ input[type=range]::-moz-range-thumb{width:28px;height:28px;border-radius:50%;bac
 <body>
 
 <main id="editor">
-  <header class="top"><h1>Marquee</h1><span class="ver">v1.0</span></header>
+  <header class="top"><h1>Marquee</h1><span class="ver">v1.1</span></header>
 
   <div class="pvWrap"><div class="stage" id="pv" role="img" aria-label="Banner preview. Tap to show full screen."></div></div>
 
@@ -198,6 +203,8 @@ input[type=range]::-moz-range-thumb{width:28px;height:28px;border-radius:50%;bac
   <section class="group">
     <h2>Typeface</h2>
     <div class="strip" id="fonts"></div>
+    <button class="chip" id="fontDel" hidden>Remove this font</button>
+    <p class="note" id="fontMsg" role="status">Add font loads a .ttf or .otf file from the Files app and keeps it on this phone.</p>
   </section>
 
   <section class="group">
@@ -234,7 +241,7 @@ input[type=range]::-moz-range-thumb{width:28px;height:28px;border-radius:50%;bac
 
 <script>
 (()=>{'use strict';
-const VERSION='1.0';
+const VERSION='1.1';
 const KEY='marquee.v1';
 
 const FONTS={
@@ -272,7 +279,6 @@ function store(){try{localStorage.setItem(KEY,JSON.stringify({cfg,saved}))}catch
 const boot=load();
 let cfg=Object.assign({},DEF,boot.cfg||{});
 if(!Array.isArray(cfg.fx))cfg.fx=[];
-if(!FONTS[cfg.font])cfg.font='heavy';
 let saved=Array.isArray(boot.saved)?boot.saved:[];
 
 /* ── the sign renderer: used for both the preview and full screen ── */
@@ -398,9 +404,7 @@ function buildChoices(){
     const b=el('button','chip look');b.dataset.v=k;
     const s=el('b');s.textContent='Abc';const i=el('i');i.textContent=n;b.append(s,i);looks.append(b);
   }
-  const fonts=$('#fonts');
-  for(const k in FONTS){const b=el('button','chip');b.dataset.v=k;b.textContent=FONTS[k].n;
-    b.style.fontFamily=FONTS[k].f;b.style.fontWeight=FONTS[k].w;fonts.append(b)}
+  renderFonts();
   const fx=$('#fx');
   for(const [k,n] of FX){const b=el('button','chip');b.dataset.v=k;b.textContent=n;fx.append(b)}
   for(const [id,list,key] of [['#fgSw',FG,'fg'],['#bgSw',BG,'bg']]){
@@ -413,6 +417,61 @@ function buildChoices(){
     box.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;cfg[key]=b.dataset.v;changed()});
   }
 }
+function renderFonts(){
+  const fonts=$('#fonts');fonts.textContent='';
+  const add=el('label','chip add');add.append('+ Add font');
+  const inp=el('input');inp.type='file';inp.accept='.ttf,.otf,.woff,.woff2';inp.setAttribute('aria-label','Add a font file');
+  inp.addEventListener('change',()=>{const f=inp.files[0];inp.value='';if(f)addFont(f)});
+  add.append(inp);fonts.append(add);
+  const keys=Object.keys(FONTS);
+  for(const k of keys.filter(k=>FONTS[k].user).concat(keys.filter(k=>!FONTS[k].user))){
+    const b=el('button','chip');b.dataset.v=k;b.textContent=FONTS[k].n;
+    b.style.fontFamily=FONTS[k].f;b.style.fontWeight=FONTS[k].w;fonts.append(b)}
+}
+
+/* ── your own fonts: kept in IndexedDB on this device; if that fails they last for the session ── */
+let db=null;const faces={};
+const fontMsg=t=>{$('#fontMsg').textContent=t};
+function openDb(){return new Promise((res,rej)=>{try{
+  const r=indexedDB.open('marquee',1);
+  r.onupgradeneeded=()=>r.result.createObjectStore('fonts',{keyPath:'id'});
+  r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)}catch(e){rej(e)}})}
+function dbDo(mode,fn){return new Promise((res,rej)=>{try{
+  const t=db.transaction('fonts',mode),q=fn(t.objectStore('fonts'));
+  t.oncomplete=()=>res(q&&q.result);t.onerror=t.onabort=()=>rej(t.error)}catch(e){rej(e)}})}
+async function registerFont(rec){
+  const fam='mqu-'+rec.id,face=new FontFace(fam,rec.buf.slice(0));
+  await face.load();document.fonts.add(face);faces[rec.id]=face;
+  FONTS['u:'+rec.id]={n:rec.name,f:'"'+fam+'",-apple-system,sans-serif',w:400,user:true};
+}
+async function loadUserFonts(){
+  try{db=await openDb();const all=await dbDo('readonly',s=>s.getAll());
+    for(const r of all||[]){try{await registerFont(r)}catch(e){}}
+  }catch(e){db=null}
+  if(!FONTS[cfg.font])cfg.font='heavy';
+  renderFonts();changed();
+}
+async function addFont(file){
+  if(file.size>10e6)return fontMsg('That file is too large to be a font.');
+  const name=file.name.replace(/\.[a-z0-9]+$/i,'').replace(/[-_]+/g,' ').trim().slice(0,28)||'My font';
+  let rec;
+  try{rec={id:Date.now().toString(36),name,buf:await file.arrayBuffer()};await registerFont(rec)}
+  catch(e){return fontMsg('This phone could not read “'+file.name+'” as a font. Use a .ttf or .otf file (unzip it in Files first).')}
+  let kept=true;
+  try{if(!db)throw 0;await dbDo('readwrite',s=>s.put(rec))}catch(e){kept=false}
+  cfg.font='u:'+rec.id;renderFonts();changed();
+  fontMsg(kept?'Added “'+name+'”. It is stored on this phone.':'Added “'+name+'” for now, but this phone would not store it, so add it again next time.');
+  const chip=$('#fonts [data-v="u:'+rec.id+'"]');if(chip&&chip.scrollIntoView)chip.scrollIntoView({block:'nearest',inline:'center'});
+}
+async function removeFont(key){
+  const id=key.slice(2),name=(FONTS[key]||{}).n||'font';
+  if(faces[id]){document.fonts.delete(faces[id]);delete faces[id]}
+  delete FONTS[key];
+  try{if(db)await dbDo('readwrite',s=>s.delete(id))}catch(e){}
+  if(cfg.font===key)cfg.font='heavy';
+  renderFonts();changed();fontMsg('Removed “'+name+'”.');
+}
+
 function paintLooks(){
   for(const b of document.querySelectorAll('#looks .look')){
     const s=b.firstChild,k=b.dataset.v;
@@ -439,6 +498,7 @@ function syncUI(){
     for(const b of $(id).querySelectorAll('button'))b.setAttribute('aria-pressed',String(cfg[key].toLowerCase()===b.dataset.v));
   $('#speed').value=cfg.speed;$('#speedOut').textContent=cfg.speed;
   $('#size').value=cfg.size;$('#sizeOut').textContent=cfg.size+'%';
+  $('#fontDel').hidden=!(FONTS[cfg.font]&&FONTS[cfg.font].user);
   $('#dirRow').style.display=cfg.mode==='scroll'?'':'none';
   $('#speedRow').style.display=cfg.mode==='still'?'none':'';
   $('#rotNote').textContent=cfg.rot==='land'
@@ -463,6 +523,7 @@ document.addEventListener('click',e=>{
   if(b.parentElement.id==='looks'){cfg.look=b.dataset.v;return changed()}
   if(b.parentElement.id==='fonts'){cfg.font=b.dataset.v;return changed()}
   if(b.parentElement.id==='fx'){const k=b.dataset.v;cfg.fx=cfg.fx.includes(k)?cfg.fx.filter(f=>f!==k):cfg.fx.concat(k);return changed()}
+  if(b.id==='fontDel')return removeFont(cfg.font);
   if(b.dataset.toggle){cfg[b.dataset.toggle]=!cfg[b.dataset.toggle];return changed()}
 });
 textEl.addEventListener('input',()=>{cfg.text=textEl.value;changed()});
@@ -479,7 +540,7 @@ function renderSaved(){
     const F=FONTS[s.font]||FONTS.heavy;
     a.textContent=s.text||'(no text)';a.style.background=s.bg;a.style.color=s.look==='rainbow'?'#ffd60a':s.fg;
     a.style.fontFamily=F.f;a.style.fontWeight=F.w;if(s.caps)a.style.textTransform='uppercase';
-    a.addEventListener('click',()=>{cfg=Object.assign({},DEF,s,{fx:(s.fx||[]).slice()});textEl.value=cfg.text;changed();
+    a.addEventListener('click',()=>{cfg=Object.assign({},DEF,s,{fx:(s.fx||[]).slice()});if(!FONTS[cfg.font])cfg.font='heavy';textEl.value=cfg.text;changed();
       window.scrollTo({top:0,behavior:'smooth'})});
     d.textContent='✕';d.setAttribute('aria-label','Delete saved banner');
     d.addEventListener('click',()=>{saved.splice(i,1);renderSaved();store()});
@@ -535,6 +596,7 @@ fsEl.addEventListener('click',e=>{
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!showEl.hidden)wake()});
 let rsT=0;
 function relayout(){clearTimeout(rsT);rsT=setTimeout(()=>{if(showEl.hidden)pv.build(cfg,false);else layoutShow(false)},60)}
+if(document.fonts&&document.fonts.addEventListener)document.fonts.addEventListener('loadingdone',relayout);
 window.addEventListener('resize',relayout);window.addEventListener('orientationchange',relayout);
 
 /* ── go ── */
@@ -542,6 +604,7 @@ document.querySelector('.ver').textContent='v'+VERSION;
 buildChoices();renderSaved();syncUI();
 textEl.value=cfg.text;
 pv.build(cfg,false);pv.start();
+loadUserFonts();
 window.__marquee={get cfg(){return cfg},pv,fs};
 })();
 </script>
