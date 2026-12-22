@@ -62,7 +62,7 @@ button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px soli
 #pv.tall{width:125px;height:236px;aspect-ratio:auto;margin:0 auto}
 
 #text{display:block;width:100%;margin:12px 0 0;padding:14px 16px;border-radius:14px;border:1px solid var(--line);
-  background:var(--panel);color:var(--bone);font:600 19px/1.3 var(--body);resize:none;
+  background:var(--panel);color:var(--bone);font:600 19px/1.3 var(--body);resize:none;overflow-y:auto;
   -webkit-user-select:text;user-select:text}
 #text::placeholder{color:var(--dim);font-weight:400}
 
@@ -140,6 +140,7 @@ input[type=range]::-moz-range-thumb{width:28px;height:28px;border-radius:50%;bac
 .stage[data-mode="crawl"] .fade{display:block}
 .stage[data-mode="crawl"] .track{top:0;width:100%;display:block;white-space:normal;text-align:center;line-height:1.3}
 .stage .led{position:absolute;inset:0;display:none;pointer-events:none}
+.stage .gap{height:.75em}
 .stage.isEmpty .track{opacity:.35}
 
 .stage[data-look="neon"] .txt{color:#fff;color:color-mix(in srgb,var(--fg) 22%,#fff);
@@ -216,12 +217,14 @@ input[type=range]::-moz-range-thumb{width:28px;height:28px;border-radius:50%;bac
 <body>
 
 <main id="editor">
-  <header class="top"><h1>Marquee</h1><span class="ver">v1.2</span></header>
+  <header class="top"><h1>Marquee</h1><span class="ver">v1.3</span></header>
 
   <div class="pvWrap"><div class="stage" id="pv" role="img" aria-label="Banner preview. Tap to show full screen."></div></div>
 
-  <textarea id="text" rows="2" maxlength="400" placeholder="Type your banner text" autocapitalize="sentences"
-    autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="done" aria-label="Banner text"></textarea>
+  <textarea id="text" rows="2" maxlength="1500" placeholder="Type your banner text" autocapitalize="sentences"
+    autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="enter" aria-label="Banner text"></textarea>
+
+  <p class="note" id="textNote">Return starts a new line. Crawl keeps your line breaks, and a blank line adds a gap between blocks. Other movements run the lines together.</p>
 
   <section class="group">
     <h2>Movement</h2>
@@ -288,7 +291,7 @@ input[type=range]::-moz-range-thumb{width:28px;height:28px;border-radius:50%;bac
 
 <script>
 (()=>{'use strict';
-const VERSION='1.2';
+const VERSION='1.3';
 const KEY='marquee.v1';
 
 const FONTS={
@@ -413,8 +416,16 @@ class Sign{
       ps.top=ps.right='auto';ps.left=((w-pw)/2)+'px';ps.bottom='0';ps.width=pw+'px';ps.height=ph+'px';
       ps.transformOrigin='50% 100%';ps.transform='rotateX(55deg)';
       tr.style.fontSize=(pw*.1*c.size/72)+'px';
+      /* keep the line breaks that were typed; a blank line becomes a gap */
+      const lines=raw?(c.text||'').split(/\r?\n/).map(l=>l.replace(/\s+/g,' ').trim()):[text];
+      while(lines.length&&!lines[0])lines.shift();
+      while(lines.length&&!lines[lines.length-1])lines.pop();
       let i=0;
-      for(const wd of text.split(' ')){tr.append(this.makeTxt(wd,this.per,i),' ');i+=graphemes(wd).length+1}
+      for(const ln of lines){
+        const d=el('div',ln?'ln':'gap');
+        if(ln)for(const wd of ln.split(' ')){d.append(this.makeTxt(wd,this.per,i),' ');i+=graphemes(wd).length+1}
+        tr.append(d);
+      }
       this.th=tr.offsetHeight;this.ph=ph;
       if(enter)this.y=ph;else if(fresh)this.y=ph-h*1.2;
       this.y=clamp(this.y,-this.th,ph);
@@ -570,7 +581,7 @@ function paintLooks(){
   }
 }
 function syncUI(){
-  if(document.activeElement!==textEl)textEl.value=cfg.text;
+  if(document.activeElement!==textEl){textEl.value=cfg.text;growText()}
   for(const g of document.querySelectorAll('.seg[data-key]'))
     for(const b of g.children)b.setAttribute('aria-pressed',String(cfg[g.dataset.key]===b.dataset.v));
   for(const b of $('#looks').children)b.setAttribute('aria-pressed',String(cfg.look===b.dataset.v));
@@ -609,8 +620,8 @@ document.addEventListener('click',e=>{
   if(b.id==='fontDel')return removeFont(cfg.font);
   if(b.dataset.toggle){cfg[b.dataset.toggle]=!cfg[b.dataset.toggle];return changed()}
 });
-textEl.addEventListener('input',()=>{cfg.text=textEl.value;changed()});
-textEl.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();textEl.blur()}});
+function growText(){textEl.style.height='auto';textEl.style.height=Math.min(220,Math.max(78,textEl.scrollHeight+2))+'px'}
+textEl.addEventListener('input',()=>{cfg.text=textEl.value;growText();changed()});
 $('#speed').addEventListener('input',e=>{cfg.speed=+e.target.value;changed()});
 $('#size').addEventListener('input',e=>{cfg.size=+e.target.value;changed()});
 
@@ -685,7 +696,7 @@ window.addEventListener('resize',relayout);window.addEventListener('orientationc
 /* ── go ── */
 document.querySelector('.ver').textContent='v'+VERSION;
 buildChoices();renderSaved();syncUI();
-textEl.value=cfg.text;
+textEl.value=cfg.text;growText();
 pv.build(cfg,false);pv.start();
 loadUserFonts();
 window.__marquee={get cfg(){return cfg},pv,fs};
